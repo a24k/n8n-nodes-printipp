@@ -15,10 +15,11 @@
       "rangeStrategy": "bump"
     },
     {
-      "description": "Minor and patch updates of the npm packages in one PR",
+      "description": "Minor and patch updates of the development packages in one PR; ipp ships in the package, so it gets its own",
       "matchManagers": ["bun"],
+      "matchDepTypes": ["devDependencies"],
       "matchUpdateTypes": ["minor", "patch"],
-      "groupName": "npm minor and patch"
+      "groupName": "npm development minor and patch"
     },
     {
       "description": "Minor, patch and digest updates of the GitHub Actions in one PR",
