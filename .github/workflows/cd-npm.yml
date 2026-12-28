@@ -1,11 +1,50 @@
 name: CD / npm publish
 
+# Publishes the version in package.json once a merge raises it, then tags it and creates the
+# GitHub release. npm trusts this workflow by its file name, so renaming it breaks publishing.
 on:
-  release:
-    types: [published]
+  push:
+    branches: [main]
+  # To try again after a failure.
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency: cd-npm
 
 jobs:
+  check:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.check.outputs.version }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+      - name: Look for a version to publish
+        id: check
+        run: |
+          version=$(jq -r .version package.json)
+          if git rev-parse --quiet --verify "refs/tags/v$version" > /dev/null; then
+            echo "$version is released already."
+            exit
+          fi
+          if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::$version is not of the form X.Y.Z, so it is not published."
+            exit 1
+          fi
+          newest=$( (git tag --list 'v[0-9]*'; echo "v$version") | sort --version-sort | tail -n 1)
+          if [[ "$newest" != "v$version" ]]; then
+            echo "::error::$version is older than $newest, so it is not published."
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
   publish:
+    needs: check
+    if: needs.check.outputs.version != ''
     runs-on: ubuntu-latest
     permissions:
       id-token: write
@@ -17,13 +56,30 @@ jobs:
         with:
           node-version: 24
           registry-url: https://registry.npmjs.org
-      - run: bun install
-      - name: Verify version matches tag
+      - run: bun install --frozen-lockfile --ignore-scripts
+      - run: bun test
+      # npm runs prepublishOnly first, which lints and builds.
+      - name: Publish, unless an earlier attempt got this far
+        env:
+          VERSION: ${{ needs.check.outputs.version }}
         run: |
-          PKG_VERSION=$(node -p "require('./package.json').version")
-          TAG_VERSION="${GITHUB_REF_NAME#v}"
-          if [ "$PKG_VERSION" != "$TAG_VERSION" ]; then
-            echo "::error::Tag $GITHUB_REF_NAME does not match package.json version $PKG_VERSION"
-            exit 1
+          name=$(jq -r .name package.json)
+          if curl --silent --fail --output /dev/null "https://registry.npmjs.org/$name/$VERSION"; then
+            echo "npm has $name $VERSION already."
+          else
+            npm publish --access public --provenance
           fi
-      - run: npm publish --access public --provenance
+
+  release:
+    needs: [check, publish]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Tag the commit and create the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          VERSION: ${{ needs.check.outputs.version }}
+        run: |
+          gh release create "v$VERSION" --target "$GITHUB_SHA" --title "v$VERSION" --generate-notes
