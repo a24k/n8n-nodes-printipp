@@ -1,7 +1,7 @@
 name: CD / npm publish
 
-# Publishes the version in package.json once a merge raises it, then tags it and creates the
-# GitHub release. npm trusts this workflow by its file name, so renaming it breaks publishing.
+# Publishes the version in package.json once a merge raises it, makes it the latest one when npm
+# serves it, then tags it and creates the GitHub release. npm trusts this workflow by its file name, so renaming it breaks publishing.
 on:
   push:
     branches: [main]
@@ -69,20 +69,27 @@ jobs:
           if curl --silent --fail --output /dev/null "https://registry.npmjs.org/$name/$VERSION"; then
             echo "npm has $name $VERSION already."
           else
-            npm publish --access public --provenance
+            npm publish --access public --provenance --tag next
           fi
 
-  release:
+  # n8n offers the version that npm tags as latest. npm scans a new version before it can be
+  # installed, which takes 5 to 15 minutes or more, so the version gets that tag only afterwards.
+  latest:
     needs: [check, publish]
     runs-on: ubuntu-latest
     permissions:
-      contents: write
+      id-token: write
+      contents: read
+    env:
+      NAME: ${{ needs.check.outputs.name }}
+      VERSION: ${{ needs.check.outputs.version }}
     steps:
-      # npm scans a new version before it can be installed, which takes 5 to 15 minutes or more.
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          registry-url: https://registry.npmjs.org
       - name: Wait until npm serves the package
-        env:
-          NAME: ${{ needs.check.outputs.name }}
-          VERSION: ${{ needs.check.outputs.version }}
         run: |
           url="https://registry.npmjs.org/$NAME/-/${NAME#*/}-$VERSION.tgz"
           for _ in {1..90}; do
@@ -94,6 +101,25 @@ jobs:
           done
           echo "::error::npm does not serve $url after 30 minutes. Re-run the failed job once it does."
           exit 1
+      - name: Tag it as latest, unless a newer version is
+        run: |
+          latest=$(npm view "$NAME" dist-tags.latest)
+          newest=$(printf '%s\n' "$latest" "$VERSION" | sort --version-sort | tail -n 1)
+          if [[ "$newest" != "$VERSION" ]]; then
+            echo "$latest is the latest version already."
+            exit
+          fi
+          if ! npm dist-tag add "$NAME@$VERSION" latest; then
+            echo "::error::npm did not tag $VERSION as latest. Check that the trusted publisher of $NAME allows npm dist-tag, then re-run the failed job."
+            exit 1
+          fi
+
+  release:
+    needs: [check, latest]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
       - name: Tag the commit and create the release
         env:
           GH_TOKEN: ${{ github.token }}
