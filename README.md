@@ -122,10 +122,12 @@ The node respects n8n's **Continue on Fail** setting. On failure:
 
 ```json
 {
-  "error": "...",
-  "status-code": "..."
+  "error": "Print job failed: server-error-not-accepting-jobs",
+  "status-code": "server-error-not-accepting-jobs"
 }
 ```
+
+`status-code` is present only when the printer returned a recognized IPP error status. It is omitted with **Continue (using error output)**; the status code is still part of the `error` text.
 
 ## License
 

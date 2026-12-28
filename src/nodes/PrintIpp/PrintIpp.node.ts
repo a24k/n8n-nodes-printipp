@@ -34,6 +34,7 @@ import { NodeConnectionTypes, NodeOperationError } from "n8n-workflow";
 
 export interface IppResponse {
   statusCode?: string;
+  "operation-attributes-tag"?: Record<string, unknown>;
   "job-attributes-tag"?: {
     "job-id"?: number;
     "job-uri"?: string;
@@ -116,6 +117,36 @@ export function resolvePrinterPath(
     return `/printers/${printerName}`;
   }
   throw new Error(`Unsupported connection type: ${connectionType}`);
+}
+
+export class IppStatusError extends Error {
+  constructor(
+    message: string,
+    readonly statusCode: string | undefined,
+  ) {
+    super(message);
+    this.name = "IppStatusError";
+  }
+}
+
+// IPP errors arrive as HTTP 200 responses, so the ipp package does not report them
+// through the callback's err argument. It also leaves statusCode undefined for codes
+// missing from its lookup table; those cannot be confirmed as success, so they fail too.
+export function assertSuccessfulStatus(response: IppResponse): void {
+  const { statusCode } = response;
+  if (statusCode?.startsWith("successful-")) return;
+
+  const rawMessage = response["operation-attributes-tag"]?.["status-message"];
+  // The ipp package prefixes textWithLanguage values with "<language>\u001e".
+  const statusMessage =
+    typeof rawMessage === "string"
+      ? rawMessage.split("\u001e").pop()?.trim()
+      : undefined;
+  const status = statusCode ?? "unrecognized IPP status code";
+  throw new IppStatusError(
+    `Print job failed: ${status}${statusMessage ? ` (${statusMessage})` : ""}`,
+    statusCode,
+  );
 }
 
 export interface CupsPrinterEntry {
@@ -1063,6 +1094,7 @@ export class PrintIpp implements INodeType {
             connectionOptions,
             message,
           );
+          assertSuccessfulStatus(response);
           const jobAttrs = response["job-attributes-tag"] ?? {};
 
           returnData.push({
@@ -1078,8 +1110,19 @@ export class PrintIpp implements INodeType {
           });
         } catch (error) {
           if (this.continueOnFail()) {
+            // With "Continue (using error output)", n8n routes an item to the error
+            // branch only if its json has no keys beyond error/message, so adding
+            // status-code there would send the failure to the success branch.
+            const statusCode =
+              error instanceof IppStatusError &&
+              this.getNode().onError !== "continueErrorOutput"
+                ? error.statusCode
+                : undefined;
             returnData.push({
-              json: { error: (error as Error).message },
+              json: {
+                error: (error as Error).message,
+                ...(statusCode && { "status-code": statusCode }),
+              },
               pairedItem: { item: i },
             });
             continue;

@@ -232,7 +232,15 @@ Fields are taken directly from the IPP `Print-Job` response. `job-state` may be 
 }
 ```
 
-`status-code` is included when the IPP response carries a non-`successful-*` status code.
+A print job succeeds only when the IPP response carries a `successful-*` status code. Any other
+status, including one the `ipp` package does not recognize, is an error, even though the HTTP
+request itself succeeded. The error message contains the status code and, when the printer sends
+one, its `status-message`.
+
+`status-code` is included when the IPP response carries a recognized non-`successful-*` status code.
+It is omitted when the node's **On Error** setting is **Continue (using error output)**: n8n routes
+an item to the error branch only when it has no such extra fields. The status code is still part of
+the `error` text.
 
 ---
 
