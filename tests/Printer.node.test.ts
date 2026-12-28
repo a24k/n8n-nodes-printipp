@@ -3,6 +3,7 @@ import type {
   ICredentialTestFunctions,
   IExecuteFunctions,
   ILoadOptionsFunctions,
+  INode,
   INodeExecutionData,
 } from "n8n-workflow";
 import { PrintIpp as PrintIppCredential } from "../src/credentials/PrintIpp.credentials";
@@ -68,6 +69,7 @@ function createMockExecuteFunctions(
     getCredentials: () => Promise<Record<string, unknown>>;
     getBinaryDataBuffer: (index: number, prop: string) => Promise<Buffer>;
     continueOnFail: () => boolean;
+    onError: INode["onError"];
   }>,
 ): IExecuteFunctions {
   const defaults = {
@@ -111,6 +113,7 @@ function createMockExecuteFunctions(
       position: [0, 0] as [number, number],
       id: "node-1",
       parameters: {},
+      onError: overrides.onError,
     }),
     continueOnFail: merged.continueOnFail,
     helpers: {
@@ -541,6 +544,88 @@ describe("PrintIpp execute — error handling", () => {
     expect(result[0]).toHaveLength(2);
     expect(result[0][0].json.error).toBe("First item failed");
     expect(result[0][1].json["job-id"]).toBe(2);
+  });
+});
+
+describe("PrintIpp execute — IPP error status", () => {
+  function statusFactory(
+    statusCode: string | undefined,
+    statusMessage?: string,
+  ): IppPrinterFactory {
+    return makeIppFactory(() => ({
+      statusCode,
+      "operation-attributes-tag": { "status-message": statusMessage },
+    }));
+  }
+
+  it.each([
+    "client-error-document-format-not-supported",
+    "server-error-not-accepting-jobs",
+  ])("throws on %s", async (statusCode) => {
+    const node = new PrintIpp(statusFactory(statusCode));
+    await expect(
+      node.execute.call(createMockExecuteFunctions({})),
+    ).rejects.toThrow(`Print job failed: ${statusCode}`);
+  });
+
+  it("throws when the status code is not recognized", async () => {
+    const node = new PrintIpp(statusFactory(undefined));
+    await expect(
+      node.execute.call(createMockExecuteFunctions({})),
+    ).rejects.toThrow("unrecognized IPP status code");
+  });
+
+  it.each([
+    "Printer is paused",
+    "en\u001ePrinter is paused",
+  ])("includes the printer's status-message", async (statusMessage) => {
+    const node = new PrintIpp(
+      statusFactory("server-error-not-accepting-jobs", statusMessage),
+    );
+    await expect(
+      node.execute.call(createMockExecuteFunctions({})),
+    ).rejects.toThrow(
+      "Print job failed: server-error-not-accepting-jobs (Printer is paused)",
+    );
+  });
+
+  it("accepts other successful-* statuses", async () => {
+    const statusCode = "successful-ok-ignored-or-substituted-attributes";
+    const node = new PrintIpp(statusFactory(statusCode));
+    const result = await node.execute.call(createMockExecuteFunctions({}));
+    expect(result[0][0].json["status-code"]).toBe(statusCode);
+  });
+
+  it("outputs error and status-code when continuing on the regular output", async () => {
+    const node = new PrintIpp(statusFactory("server-error-busy"));
+    const result = await node.execute.call(
+      createMockExecuteFunctions({
+        continueOnFail: () => true,
+        onError: "continueRegularOutput",
+      }),
+    );
+    expect(result[0]).toEqual([
+      {
+        json: {
+          error: "Print job failed: server-error-busy",
+          "status-code": "server-error-busy",
+        },
+        pairedItem: { item: 0 },
+      },
+    ]);
+  });
+
+  it("outputs only error when using the error output, so n8n routes it there", async () => {
+    const node = new PrintIpp(statusFactory("server-error-busy"));
+    const result = await node.execute.call(
+      createMockExecuteFunctions({
+        continueOnFail: () => true,
+        onError: "continueErrorOutput",
+      }),
+    );
+    expect(result[0][0].json).toEqual({
+      error: "Print job failed: server-error-busy",
+    });
   });
 });
 
