@@ -249,10 +249,10 @@ Set `usableAsTool: true` in the node description.
 ## Publishing
 
 Merging a pull request that raises `version` in `package.json` publishes it.
-`.github/workflows/cd-npm.yml` tests the package and publishes it to npm under the tag `next`. Once
-npm has scanned and serves it, the workflow moves the tag `latest` to it, which makes n8n offer the
-update, then creates the git tag and the GitHub release with generated notes. A merge that leaves the
-version alone publishes nothing.
+`.github/workflows/cd-npm.yml` tests the package, publishes it to npm, waits until npm has scanned
+and serves it, then creates the git tag and the GitHub release with generated notes. n8n offers the
+update right away, but can install it only once the release exists. A merge that leaves the version
+alone publishes nothing.
 
 - The pull request of a fix or a feature may raise the version itself. To ship several changes
   together, raise it only in the last one.
@@ -261,7 +261,7 @@ version alone publishes nothing.
 - Everything on `main` ships with the release, and npm does not accept the same version twice, so
   the merge is the last check.
 - If a run fails, re-run it from the Actions tab.
-- Do not rename `cd-npm.yml`: npm trusts it by its file name. The trusted publisher in the settings
-  of the npm package must allow both `npm publish` and `npm dist-tag`.
+- Do not rename `cd-npm.yml`: npm trusts it by its file name.
+- Do not publish under another tag and move `latest` afterwards: npm then shows no README.
 - Jobs with `id-token: write` can publish, so they do not install, test or build anything.
 - Do not create tags or releases by hand: a version that has a tag is not published.
