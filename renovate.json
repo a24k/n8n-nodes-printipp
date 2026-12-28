@@ -1,6 +1,10 @@
 {
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
-  "extends": ["config:recommended", ":semanticCommitTypeAll(chore)"],
+  "extends": [
+    "config:recommended",
+    ":semanticCommitTypeAll(chore)",
+    "helpers:pinGitHubActionDigestsToSemver"
+  ],
   "timezone": "Asia/Tokyo",
   "minimumReleaseAge": "3 days",
   "lockFileMaintenance": {
@@ -22,10 +26,16 @@
       "groupName": "npm development minor and patch"
     },
     {
-      "description": "Minor, patch and digest updates of the GitHub Actions in one PR",
+      "description": "Minor and patch updates of the GitHub Actions in one PR",
       "matchManagers": ["github-actions"],
-      "matchUpdateTypes": ["minor", "patch", "digest"],
+      "matchUpdateTypes": ["minor", "patch"],
       "groupName": "GitHub Actions minor and patch"
+    },
+    {
+      "description": "The commit of a released version changes only when someone moves its tag, so keep the pinned one",
+      "matchManagers": ["github-actions"],
+      "matchUpdateTypes": ["digest"],
+      "enabled": false
     },
     {
       "description": "Stay on Node 24, the oldest version n8n supports; raise it by hand when n8n does",
