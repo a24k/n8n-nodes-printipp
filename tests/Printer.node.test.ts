@@ -575,19 +575,19 @@ describe("PrintIpp execute — IPP error status", () => {
     ).rejects.toThrow("unrecognized IPP status code");
   });
 
-  it.each([
-    "Printer is paused",
-    "en\u001ePrinter is paused",
-  ])("includes the printer's status-message", async (statusMessage) => {
-    const node = new PrintIpp(
-      statusFactory("server-error-not-accepting-jobs", statusMessage),
-    );
-    await expect(
-      node.execute.call(createMockExecuteFunctions({})),
-    ).rejects.toThrow(
-      "Print job failed: server-error-not-accepting-jobs (Printer is paused)",
-    );
-  });
+  it.each(["Printer is paused", "en\u001ePrinter is paused"])(
+    "includes the printer's status-message",
+    async (statusMessage) => {
+      const node = new PrintIpp(
+        statusFactory("server-error-not-accepting-jobs", statusMessage),
+      );
+      await expect(
+        node.execute.call(createMockExecuteFunctions({})),
+      ).rejects.toThrow(
+        "Print job failed: server-error-not-accepting-jobs (Printer is paused)",
+      );
+    },
+  );
 
   it("accepts other successful-* statuses", async () => {
     const statusCode = "successful-ok-ignored-or-substituted-attributes";
