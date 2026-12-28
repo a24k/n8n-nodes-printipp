@@ -263,4 +263,5 @@ version alone publishes nothing.
 - If a run fails, re-run it from the Actions tab.
 - Do not rename `cd-npm.yml`: npm trusts it by its file name. The trusted publisher in the settings
   of the npm package must allow both `npm publish` and `npm dist-tag`.
+- Jobs with `id-token: write` can publish, so they do not install, test or build anything.
 - Do not create tags or releases by hand: a version that has a tag is not published.

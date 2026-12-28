@@ -44,12 +44,12 @@ jobs:
           echo "name=$(jq -r .name package.json)" >> "$GITHUB_OUTPUT"
           echo "version=$version" >> "$GITHUB_OUTPUT"
 
-  publish:
+  # Runs the development packages, so it gets no permission to publish.
+  build:
     needs: check
     if: needs.check.outputs.version != ''
     runs-on: ubuntu-latest
     permissions:
-      id-token: write
       contents: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -57,19 +57,41 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
-          registry-url: https://registry.npmjs.org
       - run: bun install --frozen-lockfile --ignore-scripts
+      - run: bun run lint
       - run: bun test
-      # npm runs prepublishOnly first, which lints and builds.
+      - run: bun run build
+      - run: npm pack
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: package
+          path: "*.tgz"
+          if-no-files-found: error
+          overwrite: true
+
+  # npm trusts this job, so it only publishes the finished package: no checkout, no install.
+  publish:
+    needs: [check, build]
+    runs-on: ubuntu-latest
+    permissions:
+      id-token: write
+    env:
+      NAME: ${{ needs.check.outputs.name }}
+      VERSION: ${{ needs.check.outputs.version }}
+    steps:
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          registry-url: https://registry.npmjs.org
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: package
       - name: Publish, unless an earlier attempt got this far
-        env:
-          VERSION: ${{ needs.check.outputs.version }}
         run: |
-          name=$(jq -r .name package.json)
-          if curl --silent --fail --output /dev/null "https://registry.npmjs.org/$name/$VERSION"; then
-            echo "npm has $name $VERSION already."
+          if curl --silent --fail --output /dev/null "https://registry.npmjs.org/$NAME/$VERSION"; then
+            echo "npm has $NAME $VERSION already."
           else
-            npm publish --access public --provenance --tag next
+            npm publish ./*.tgz --access public --provenance --tag next
           fi
 
   # n8n offers the version that npm tags as latest. npm scans a new version before it can be
@@ -79,12 +101,10 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       id-token: write
-      contents: read
     env:
       NAME: ${{ needs.check.outputs.name }}
       VERSION: ${{ needs.check.outputs.version }}
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
