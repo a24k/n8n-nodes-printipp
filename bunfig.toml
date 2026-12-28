@@ -1,0 +1,3 @@
+[install]
+# 3 days in seconds, as in renovate.json: Renovate leaves the monthly refresh of bun.lock to Bun.
+minimumReleaseAge = 259200
