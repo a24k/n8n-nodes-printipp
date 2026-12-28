@@ -18,6 +18,7 @@ jobs:
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     outputs:
+      name: ${{ steps.check.outputs.name }}
       version: ${{ steps.check.outputs.version }}
     steps:
       - uses: actions/checkout@v7
@@ -40,6 +41,7 @@ jobs:
             echo "::error::$version is older than $newest, so it is not published."
             exit 1
           fi
+          echo "name=$(jq -r .name package.json)" >> "$GITHUB_OUTPUT"
           echo "version=$version" >> "$GITHUB_OUTPUT"
 
   publish:
@@ -76,6 +78,22 @@ jobs:
     permissions:
       contents: write
     steps:
+      # npm scans a new version before it can be installed, which takes 5 to 15 minutes or more.
+      - name: Wait until npm serves the package
+        env:
+          NAME: ${{ needs.check.outputs.name }}
+          VERSION: ${{ needs.check.outputs.version }}
+        run: |
+          url="https://registry.npmjs.org/$NAME/-/${NAME#*/}-$VERSION.tgz"
+          for _ in {1..90}; do
+            if curl --silent --fail --output /dev/null "$url"; then
+              echo "npm serves $url"
+              exit
+            fi
+            sleep 20
+          done
+          echo "::error::npm does not serve $url after 30 minutes. Re-run the failed job once it does."
+          exit 1
       - name: Tag the commit and create the release
         env:
           GH_TOKEN: ${{ github.token }}

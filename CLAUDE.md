@@ -249,8 +249,9 @@ Set `usableAsTool: true` in the node description.
 ## Publishing
 
 Merging a pull request that raises `version` in `package.json` publishes it.
-`.github/workflows/cd-npm.yml` tests the package, publishes it to npm, then creates the tag and the
-GitHub release with generated notes. A merge that leaves the version alone publishes nothing.
+`.github/workflows/cd-npm.yml` tests the package, publishes it to npm, waits until npm has scanned
+and serves it, then creates the tag and the GitHub release with generated notes. n8n can install the
+version once the release exists. A merge that leaves the version alone publishes nothing.
 
 - The pull request of a fix or a feature may raise the version itself. To ship several changes
   together, raise it only in the last one.
