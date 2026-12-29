@@ -201,7 +201,7 @@ describe("PrintIpp node description", () => {
     expect(modes.some((m) => m.name === "id")).toBe(true);
   });
 
-  it("advancedOptions contains jobName only", () => {
+  it("advancedOptions contains jobName and printScaling", () => {
     const node = new PrintIpp();
     const prop = node.description.properties.find(
       (p) => p.name === "advancedOptions",
@@ -209,8 +209,7 @@ describe("PrintIpp node description", () => {
     const optNames = (
       prop?.options as Array<{ name: string }> | undefined
     )?.map((o) => o.name);
-    expect(optNames).toContain("jobName");
-    expect(optNames).not.toContain("documentFormat");
+    expect(optNames).toEqual(["jobName", "printScaling"]);
   });
 
   it("documentFormat is a top-level resourceLocator field", () => {
@@ -504,6 +503,178 @@ describe("PrintIpp execute — successful print job", () => {
 
     expect(result[0]).toHaveLength(2);
     expect(capturedUrls).toHaveLength(2);
+  });
+});
+
+describe("PrintIpp execute — print scaling", () => {
+  async function sentAttributes(advancedOptions: object) {
+    let sent: Record<string, unknown> = {};
+    const base = createMockExecuteFunctions({});
+    const ctx = createMockExecuteFunctions({
+      getNodeParameter: (name, i, fallback) =>
+        name === "advancedOptions"
+          ? advancedOptions
+          : base.getNodeParameter(name, i, fallback),
+    });
+    const node = new PrintIpp(
+      makeIppFactory((_url, _op, message) => {
+        sent = (message as Record<string, Record<string, unknown>>)[
+          "job-attributes-tag"
+        ];
+        return { statusCode: "successful-ok" };
+      }),
+    );
+    await node.execute.call(ctx);
+    return sent;
+  }
+
+  it("sends print-scaling when it is set", async () => {
+    const sent = await sentAttributes({ printScaling: "none" });
+    expect(sent["print-scaling"]).toBe("none");
+  });
+
+  it("leaves print-scaling out by default", async () => {
+    expect(await sentAttributes({})).not.toHaveProperty("print-scaling");
+  });
+});
+
+describe("PrintIpp execute — job operations", () => {
+  function run(
+    operation: string,
+    response: IppResponse,
+    overrides: Parameters<typeof createMockExecuteFunctions>[0] = {},
+  ) {
+    const calls: Array<{ url: string; op: string; message: object }> = [];
+    const node = new PrintIpp(
+      makeIppFactory((url, op, message) => {
+        calls.push({ url, op, message });
+        return response;
+      }),
+    );
+    const ctx = createMockExecuteFunctions({
+      getNodeParameter: (name) =>
+        ({ operation, printerName: "TestPrinter", jobId: 42 })[name],
+      getBinaryDataBuffer: async () => {
+        throw new Error("Job operations must not read binary data");
+      },
+      ...overrides,
+    });
+    return { calls, result: node.execute.call(ctx) };
+  }
+
+  it("gets the state of a job", async () => {
+    const { calls, result } = run("getJob", {
+      statusCode: "successful-ok",
+      "job-attributes-tag": {
+        "job-id": 42,
+        "job-state": "processing",
+        "job-state-reasons": "job-printing",
+        "job-impressions-completed": 3,
+        "job-name": "not requested",
+      },
+    });
+    expect((await result)[0]).toEqual([
+      {
+        json: {
+          "job-id": 42,
+          "job-state": "processing",
+          "job-state-reasons": "job-printing",
+          "job-impressions-completed": 3,
+          "status-code": "successful-ok",
+        },
+        pairedItem: { item: 0 },
+      },
+    ]);
+    expect(calls).toHaveLength(1);
+    expect(calls[0].op).toBe("Get-Job-Attributes");
+    expect(calls[0].url).toBe("http://cupsd:631/printers/TestPrinter");
+    expect(calls[0].message).toMatchObject({
+      "operation-attributes-tag": {
+        "job-id": 42,
+        "requesting-user-name": "n8n",
+      },
+    });
+  });
+
+  it("cancels a job", async () => {
+    const { calls, result } = run("cancelJob", {
+      statusCode: "successful-ok",
+    });
+    expect((await result)[0][0].json).toEqual({
+      "job-id": 42,
+      "status-code": "successful-ok",
+    });
+    expect(calls).toEqual([
+      {
+        url: "http://cupsd:631/printers/TestPrinter",
+        op: "Cancel-Job",
+        message: {
+          "operation-attributes-tag": {
+            "job-id": 42,
+            "requesting-user-name": "n8n",
+          },
+        },
+      },
+    ]);
+  });
+
+  for (const operation of ["getJob", "cancelJob"]) {
+    for (const jobId of [undefined, null, "", "abc", 0, -1, 1.5]) {
+      it(`${operation} sends nothing for the job ID ${JSON.stringify(jobId)}`, async () => {
+        const { calls, result } = run(
+          operation,
+          { statusCode: "successful-ok" },
+          {
+            getNodeParameter: (name) =>
+              ({ operation, printerName: "TestPrinter", jobId })[name],
+          },
+        );
+        await expect(result).rejects.toThrow(
+          "Job ID must be a positive integer",
+        );
+        expect(calls).toHaveLength(0);
+      });
+    }
+  }
+
+  it("accepts a job ID given as a string", async () => {
+    const { calls, result } = run(
+      "cancelJob",
+      { statusCode: "successful-ok" },
+      {
+        getNodeParameter: (name) =>
+          ({
+            operation: "cancelJob",
+            printerName: "TestPrinter",
+            jobId: "42",
+          })[name],
+      },
+    );
+    expect((await result)[0][0].json["job-id"]).toBe(42);
+    expect(calls[0].message).toMatchObject({
+      "operation-attributes-tag": { "job-id": 42 },
+    });
+  });
+
+  it("throws when the job cannot be canceled", async () => {
+    const { result } = run("cancelJob", {
+      statusCode: "client-error-not-possible",
+    });
+    await expect(result).rejects.toThrow(
+      "Cancel job failed: client-error-not-possible",
+    );
+  });
+
+  it("respects continueOnFail", async () => {
+    const { result } = run(
+      "getJob",
+      { statusCode: "client-error-not-found" },
+      { continueOnFail: () => true },
+    );
+    expect((await result)[0][0].json).toEqual({
+      error: "Get job failed: client-error-not-found",
+      "status-code": "client-error-not-found",
+    });
   });
 });
 

@@ -86,7 +86,7 @@ At runtime, `execute` reads the value using `{ extractValue: true }` so both mod
 
 ## Operation: Print Job
 
-A single **Print Job** operation: sends a binary document to an IPP printer.
+The default operation (`operation` = `print`): sends a binary document to an IPP printer. The other operations are described below.
 
 ### Parameters
 
@@ -180,6 +180,25 @@ Implemented via `SIDES_LABELS`, `COLOR_MODE_LABELS`, `MEDIA_LABELS`, and `DOCUME
 | Option | Name | Type | Default | Description |
 |--------|------|------|---------|-------------|
 | Job Name | `jobName` | `string` | `n8n print job` | Value sent as `job-name` in the IPP request |
+| Print Scaling | `printScaling` | `options` | — (not sent) | IPP `print-scaling` (PWG 5100.13): `auto`, `auto-fit`, `fill`, `fit`, or `none` (100%). |
+
+---
+
+## Operations: Get Job and Cancel Job
+
+Both take the Printer Name and a Job ID (`jobId`, the `job-id` that Print Job returned), and send no document.
+
+| Operation | IPP operation | Output |
+|-----------|---------------|--------|
+| Get Job | `Get-Job-Attributes` | `job-id`, `job-uri`, `job-state`, `job-state-reasons`, `job-printer-state-message`, `job-impressions-completed`, `job-media-sheets-completed` (those that the printer returns), `status-code` |
+| Cancel Job | `Cancel-Job` | `job-id`, `status-code` |
+
+- `job-state: completed` means that the server or printer has finished with the job. What that proves depends on how CUPS reaches the printer: an `ipp://` queue waits by default until the printer reports the job as done, while a `socket://` queue completes once the data is sent.
+- Do not rely on `job-impressions-completed` alone: CUPS counts pages that it has processed, even if the printer never received them.
+- The Job ID must be a positive integer. Anything else, such as an expression without a result, fails before a request is sent, because CUPS takes `Cancel-Job` with ID 0 as the current job of the queue.
+- CUPS finds a job by its ID alone, so the job is read or canceled even if it belongs to another queue than Printer Name.
+- Canceling a job that is already completed, canceled or aborted fails with `client-error-not-possible`.
+- With the default CUPS policy, a job can be canceled by the user that sent it, so use the same credential for both.
 
 ---
 
@@ -196,6 +215,7 @@ job-attributes-tag:
   sides                 ← Sides (extracted from resourceLocator)
   media                 ← Media (extracted from resourceLocator)
   print-color-mode      ← Color Mode (extracted from resourceLocator)
+  print-scaling         ← Advanced Options > Print Scaling (only when set)
 
 data                    ← binary buffer from Binary Property
 ```
@@ -267,7 +287,6 @@ The `ipp` package encodes the IPP binary message and handles the HTTP/HTTPS tran
 
 ## Out of Scope (Future Consideration)
 
-- Cancel-Job operation
 - Multiple document support (multi-page job from separate binary items)
 - Kerberos authentication for CUPS
 - mDNS / Bonjour discovery of Direct IPP printers (users provide host/port manually)
