@@ -124,11 +124,12 @@ constructor(printerFactory: IppPrinterFactory = defaultPrinterFactory) {
   const executeIppJob = (
     url: string,
     options: IppConnectionOptions,
+    operation: string,
     message: object,
   ): Promise<IppResponse> => {
     const printer = printerFactory(url, options);
     return new Promise((resolve, reject) => {
-      printer.execute("Print-Job", message, (err, res) => {
+      printer.execute(operation, message, (err, res) => {
         if (err) reject(err);
         else resolve(res);
       });
@@ -171,7 +172,15 @@ export function buildConnectionOptions(
 
 All call sites use `resolvePrinterPath` to derive `path`, then pass it to `buildIppUrl`. `fetchPrinterAttributes` now takes `path` directly (not `printerName`). Connection tests use `testCupsConnection` (CUPS) or `testIppConnection` (Direct IPP).
 
+### Job Operations
+
+`operation` defaults to `print`, and `execute` reads it with that fallback, because nodes saved before 0.6.0 do not have it. `getJob` sends `Get-Job-Attributes` and `cancelJob` sends `Cancel-Job`.
+
+Check that a job ID is a positive integer before sending it: the `ipp` package encodes an empty or non-numeric value as 0, and CUPS takes `Cancel-Job` with ID 0 as the current job of the queue.
+
 ### IPP Message Structure
+
+`Print-Job` sends:
 
 ```typescript
 const msg = {

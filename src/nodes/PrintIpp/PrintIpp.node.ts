@@ -1124,7 +1124,12 @@ export class PrintIpp implements INodeType {
 
           const operation = this.getNodeParameter("operation", i, "print");
           if (operation === "getJob" || operation === "cancelJob") {
-            const jobId = this.getNodeParameter("jobId", i) as number;
+            // The ipp package sends an empty or non-numeric ID as 0, and CUPS takes
+            // Cancel-Job with job-id 0 as "the current job of this queue".
+            const jobId = Number(this.getNodeParameter("jobId", i));
+            if (!Number.isInteger(jobId) || jobId < 1) {
+              throw new Error("Job ID must be a positive integer");
+            }
             const cancel = operation === "cancelJob";
             const response = await executeIppJob(
               printerUrl,

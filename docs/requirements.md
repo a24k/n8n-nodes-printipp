@@ -193,7 +193,10 @@ Both take the Printer Name and a Job ID (`jobId`, the `job-id` that Print Job re
 | Get Job | `Get-Job-Attributes` | `job-id`, `job-uri`, `job-state`, `job-state-reasons`, `job-printer-state-message`, `job-impressions-completed`, `job-media-sheets-completed` (those that the printer returns), `status-code` |
 | Cancel Job | `Cancel-Job` | `job-id`, `status-code` |
 
-- A job is printed once `job-state` is `completed`. Do not rely on `job-impressions-completed` alone: CUPS counts pages that it has processed, even if the printer never received them.
+- `job-state: completed` means that the server or printer has finished with the job. What that proves depends on how CUPS reaches the printer: an `ipp://` queue waits by default until the printer reports the job as done, while a `socket://` queue completes once the data is sent.
+- Do not rely on `job-impressions-completed` alone: CUPS counts pages that it has processed, even if the printer never received them.
+- The Job ID must be a positive integer. Anything else, such as an expression without a result, fails before a request is sent, because CUPS takes `Cancel-Job` with ID 0 as the current job of the queue.
+- CUPS finds a job by its ID alone, so the job is read or canceled even if it belongs to another queue than Printer Name.
 - Canceling a job that is already completed, canceled or aborted fails with `client-error-not-possible`.
 - With the default CUPS policy, a job can be canceled by the user that sent it, so use the same credential for both.
 

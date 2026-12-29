@@ -618,6 +618,44 @@ describe("PrintIpp execute — job operations", () => {
     ]);
   });
 
+  for (const operation of ["getJob", "cancelJob"]) {
+    for (const jobId of [undefined, null, "", "abc", 0, -1, 1.5]) {
+      it(`${operation} sends nothing for the job ID ${JSON.stringify(jobId)}`, async () => {
+        const { calls, result } = run(
+          operation,
+          { statusCode: "successful-ok" },
+          {
+            getNodeParameter: (name) =>
+              ({ operation, printerName: "TestPrinter", jobId })[name],
+          },
+        );
+        await expect(result).rejects.toThrow(
+          "Job ID must be a positive integer",
+        );
+        expect(calls).toHaveLength(0);
+      });
+    }
+  }
+
+  it("accepts a job ID given as a string", async () => {
+    const { calls, result } = run(
+      "cancelJob",
+      { statusCode: "successful-ok" },
+      {
+        getNodeParameter: (name) =>
+          ({
+            operation: "cancelJob",
+            printerName: "TestPrinter",
+            jobId: "42",
+          })[name],
+      },
+    );
+    expect((await result)[0][0].json["job-id"]).toBe(42);
+    expect(calls[0].message).toMatchObject({
+      "operation-attributes-tag": { "job-id": 42 },
+    });
+  });
+
   it("throws when the job cannot be canceled", async () => {
     const { result } = run("cancelJob", {
       statusCode: "client-error-not-possible",
