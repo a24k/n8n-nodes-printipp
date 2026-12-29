@@ -86,7 +86,7 @@ At runtime, `execute` reads the value using `{ extractValue: true }` so both mod
 
 ## Operation: Print Job
 
-A single **Print Job** operation: sends a binary document to an IPP printer.
+The default operation (`operation` = `print`): sends a binary document to an IPP printer. The other operations are described below.
 
 ### Parameters
 
@@ -180,6 +180,22 @@ Implemented via `SIDES_LABELS`, `COLOR_MODE_LABELS`, `MEDIA_LABELS`, and `DOCUME
 | Option | Name | Type | Default | Description |
 |--------|------|------|---------|-------------|
 | Job Name | `jobName` | `string` | `n8n print job` | Value sent as `job-name` in the IPP request |
+| Print Scaling | `printScaling` | `options` | — (not sent) | IPP `print-scaling` (PWG 5100.13): `auto`, `auto-fit`, `fill`, `fit`, or `none` (100%). |
+
+---
+
+## Operations: Get Job and Cancel Job
+
+Both take the Printer Name and a Job ID (`jobId`, the `job-id` that Print Job returned), and send no document.
+
+| Operation | IPP operation | Output |
+|-----------|---------------|--------|
+| Get Job | `Get-Job-Attributes` | `job-id`, `job-uri`, `job-state`, `job-state-reasons`, `job-printer-state-message`, `job-impressions-completed`, `job-media-sheets-completed` (those that the printer returns), `status-code` |
+| Cancel Job | `Cancel-Job` | `job-id`, `status-code` |
+
+- A job is printed once `job-state` is `completed`. Do not rely on `job-impressions-completed` alone: CUPS counts pages that it has processed, even if the printer never received them.
+- Canceling a job that is already completed, canceled or aborted fails with `client-error-not-possible`.
+- With the default CUPS policy, a job can be canceled by the user that sent it, so use the same credential for both.
 
 ---
 
@@ -196,6 +212,7 @@ job-attributes-tag:
   sides                 ← Sides (extracted from resourceLocator)
   media                 ← Media (extracted from resourceLocator)
   print-color-mode      ← Color Mode (extracted from resourceLocator)
+  print-scaling         ← Advanced Options > Print Scaling (only when set)
 
 data                    ← binary buffer from Binary Property
 ```
@@ -267,7 +284,6 @@ The `ipp` package encodes the IPP binary message and handles the HTTP/HTTPS tran
 
 ## Out of Scope (Future Consideration)
 
-- Cancel-Job operation
 - Multiple document support (multi-page job from separate binary items)
 - Kerberos authentication for CUPS
 - mDNS / Bonjour discovery of Direct IPP printers (users provide host/port manually)

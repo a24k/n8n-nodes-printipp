@@ -19,9 +19,18 @@ ippAttributes["Job Template"].Ink = {
   max: 1023,
 };
 
+// print-scaling (PWG 5100.13) is missing from the ipp package as well.
+ippAttributes["Job Template"]["print-scaling"] = {
+  type: "keyword",
+  tag: 68,
+  min: 1,
+  max: 255,
+};
+
 import type {
   ICredentialsDecrypted,
   ICredentialTestFunctions,
+  IDataObject,
   IExecuteFunctions,
   ILoadOptionsFunctions,
   INodeCredentialTestResult,
@@ -39,7 +48,8 @@ export interface IppResponse {
     "job-id"?: number;
     "job-uri"?: string;
     "job-state"?: string;
-    "job-state-reasons"?: string;
+    "job-state-reasons"?: string | string[];
+    [attribute: string]: unknown;
   };
   "printer-attributes-tag"?:
     | Array<Record<string, unknown>>
@@ -132,7 +142,10 @@ export class IppStatusError extends Error {
 // IPP errors arrive as HTTP 200 responses, so the ipp package does not report them
 // through the callback's err argument. It also leaves statusCode undefined for codes
 // missing from its lookup table; those cannot be confirmed as success, so they fail too.
-export function assertSuccessfulStatus(response: IppResponse): void {
+export function assertSuccessfulStatus(
+  response: IppResponse,
+  action = "Print job",
+): void {
   const { statusCode } = response;
   if (statusCode?.startsWith("successful-")) return;
 
@@ -144,10 +157,20 @@ export function assertSuccessfulStatus(response: IppResponse): void {
       : undefined;
   const status = statusCode ?? "unrecognized IPP status code";
   throw new IppStatusError(
-    `Print job failed: ${status}${statusMessage ? ` (${statusMessage})` : ""}`,
+    `${action} failed: ${status}${statusMessage ? ` (${statusMessage})` : ""}`,
     statusCode,
   );
 }
+
+const JOB_ATTRIBUTES = [
+  "job-id",
+  "job-uri",
+  "job-state",
+  "job-state-reasons",
+  "job-printer-state-message",
+  "job-impressions-completed",
+  "job-media-sheets-completed",
+];
 
 export interface CupsPrinterEntry {
   name: string;
@@ -600,7 +623,8 @@ const nodeDescription: INodeTypeDescription = {
   icon: "file:printipp.svg",
   group: ["output"],
   version: 1,
-  subtitle: "Print Job",
+  subtitle:
+    '={{ { print: "Print Job", getJob: "Get Job", cancelJob: "Cancel Job" }[$parameter["operation"]] }}',
   description:
     "Send print jobs to IPP-capable printers (CUPS or direct IPP) without system-level lp/lpr dependencies",
   defaults: {
@@ -617,6 +641,33 @@ const nodeDescription: INodeTypeDescription = {
     },
   ],
   properties: [
+    {
+      displayName: "Operation",
+      name: "operation",
+      type: "options",
+      noDataExpression: true,
+      default: "print",
+      options: [
+        {
+          name: "Cancel Job",
+          value: "cancelJob",
+          action: "Cancel a print job",
+          description: "Cancel a job that has not finished",
+        },
+        {
+          name: "Get Job",
+          value: "getJob",
+          action: "Get a print job",
+          description: "Get the state of a job",
+        },
+        {
+          name: "Print Job",
+          value: "print",
+          action: "Print a document",
+          description: "Send a document to the printer",
+        },
+      ],
+    },
     {
       displayName: "Printer Name",
       name: "printerName",
@@ -655,9 +706,20 @@ const nodeDescription: INodeTypeDescription = {
       ],
     },
     {
+      displayName: "Job ID",
+      name: "jobId",
+      type: "number",
+      required: true,
+      default: 0,
+      typeOptions: { minValue: 1 },
+      displayOptions: { show: { operation: ["getJob", "cancelJob"] } },
+      description: "The job-id that Print Job returned",
+    },
+    {
       displayName: "Binary Property",
       name: "binaryProperty",
       type: "string",
+      displayOptions: { show: { operation: ["print"] } },
       required: true,
       default: "data",
       description:
@@ -667,6 +729,7 @@ const nodeDescription: INodeTypeDescription = {
       displayName: "Copies",
       name: "copies",
       type: "number",
+      displayOptions: { show: { operation: ["print"] } },
       default: 1,
       typeOptions: { minValue: 1 },
       description: "Number of copies to print",
@@ -675,6 +738,7 @@ const nodeDescription: INodeTypeDescription = {
       displayName: "Sides",
       name: "sides",
       type: "resourceLocator",
+      displayOptions: { show: { operation: ["print"] } },
       required: false,
       default: {
         mode: "list",
@@ -704,6 +768,7 @@ const nodeDescription: INodeTypeDescription = {
       displayName: "Media",
       name: "media",
       type: "resourceLocator",
+      displayOptions: { show: { operation: ["print"] } },
       required: false,
       default: {
         mode: "list",
@@ -735,6 +800,7 @@ const nodeDescription: INodeTypeDescription = {
       displayName: "Color Mode",
       name: "colorMode",
       type: "resourceLocator",
+      displayOptions: { show: { operation: ["print"] } },
       required: false,
       default: {
         mode: "list",
@@ -764,6 +830,7 @@ const nodeDescription: INodeTypeDescription = {
       displayName: "Document Format",
       name: "documentFormat",
       type: "resourceLocator",
+      displayOptions: { show: { operation: ["print"] } },
       required: false,
       default: {
         mode: "list",
@@ -795,6 +862,7 @@ const nodeDescription: INodeTypeDescription = {
       displayName: "Advanced Options",
       name: "advancedOptions",
       type: "collection",
+      displayOptions: { show: { operation: ["print"] } },
       placeholder: "Add Option",
       default: {},
       options: [
@@ -804,6 +872,21 @@ const nodeDescription: INodeTypeDescription = {
           type: "string",
           default: "n8n print job",
           description: "Value sent as job-name in the IPP request",
+        },
+        {
+          displayName: "Print Scaling",
+          name: "printScaling",
+          type: "options",
+          default: "auto",
+          description:
+            "How the document is scaled to the paper. Without this option, the printer or CUPS decides.",
+          options: [
+            { name: "Auto", value: "auto" },
+            { name: "Auto Fit", value: "auto-fit" },
+            { name: "Fill", value: "fill" },
+            { name: "Fit", value: "fit" },
+            { name: "None (100%)", value: "none" },
+          ],
         },
       ],
     },
@@ -986,11 +1069,12 @@ export class PrintIpp implements INodeType {
     const executeIppJob = (
       printerUrl: string,
       options: IppConnectionOptions,
+      operation: string,
       message: object,
     ): Promise<IppResponse> => {
       const printer = printerFactory(printerUrl, options);
       return new Promise((resolve, reject) => {
-        printer.execute("Print-Job", message, (err, res) => {
+        printer.execute(operation, message, (err, res) => {
           if (err) reject(err);
           else resolve(res);
         });
@@ -1028,6 +1112,50 @@ export class PrintIpp implements INodeType {
             printerName,
             printerPath,
           );
+          const printerUrl = buildIppUrl(
+            protocol,
+            host,
+            port,
+            path,
+            username,
+            password,
+          );
+          const connectionOptions = buildConnectionOptions(skipCertValidation);
+
+          const operation = this.getNodeParameter("operation", i, "print");
+          if (operation === "getJob" || operation === "cancelJob") {
+            const jobId = this.getNodeParameter("jobId", i) as number;
+            const cancel = operation === "cancelJob";
+            const response = await executeIppJob(
+              printerUrl,
+              connectionOptions,
+              cancel ? "Cancel-Job" : "Get-Job-Attributes",
+              {
+                "operation-attributes-tag": {
+                  "job-id": jobId,
+                  "requesting-user-name": username,
+                  ...(!cancel && { "requested-attributes": JOB_ATTRIBUTES }),
+                },
+              },
+            );
+            assertSuccessfulStatus(response, cancel ? "Cancel job" : "Get job");
+            const attrs = response["job-attributes-tag"] ?? {};
+            returnData.push({
+              json: {
+                "job-id": jobId,
+                ...(!cancel &&
+                  Object.fromEntries(
+                    JOB_ATTRIBUTES.filter((name) => name in attrs).map(
+                      (name) => [name, attrs[name] as IDataObject[string]],
+                    ),
+                  )),
+                "status-code": response.statusCode,
+              },
+              pairedItem: { item: i },
+            });
+            continue;
+          }
+
           const binaryProperty = this.getNodeParameter(
             "binaryProperty",
             i,
@@ -1048,6 +1176,7 @@ export class PrintIpp implements INodeType {
             {},
           ) as {
             jobName?: string;
+            printScaling?: string;
           };
 
           const jobName = advancedOptions.jobName ?? "n8n print job";
@@ -1061,15 +1190,6 @@ export class PrintIpp implements INodeType {
             binaryProperty,
           );
 
-          const printerUrl = buildIppUrl(
-            protocol,
-            host,
-            port,
-            path,
-            username,
-            password,
-          );
-          const connectionOptions = buildConnectionOptions(skipCertValidation);
           const message = {
             "operation-attributes-tag": {
               "requesting-user-name": username,
@@ -1081,6 +1201,9 @@ export class PrintIpp implements INodeType {
               sides,
               media,
               "print-color-mode": colorMode,
+              ...(advancedOptions.printScaling && {
+                "print-scaling": advancedOptions.printScaling,
+              }),
               // CUPS EPSON-compatible grayscale: PPD option "Ink" (COLOR/MONO).
               // CUPS ignores unknown PPD options on other printers, so this is safe universally.
               ...(colorMode === "color" && { Ink: "COLOR" }),
@@ -1092,6 +1215,7 @@ export class PrintIpp implements INodeType {
           const response = await executeIppJob(
             printerUrl,
             connectionOptions,
+            "Print-Job",
             message,
           );
           assertSuccessfulStatus(response);

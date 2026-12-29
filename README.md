@@ -92,6 +92,7 @@ Sends a binary document to an IPP printer queue.
 | Option | Default | Description |
 |--------|---------|-------------|
 | Job Name | `n8n print job` | Value sent as `job-name` in the IPP request |
+| Print Scaling | — (not sent) | How the document is scaled to the paper: Auto, Auto Fit, Fill, Fit, or None (100%) |
 
 ### Example workflow
 
@@ -128,6 +129,19 @@ The node respects n8n's **Continue on Fail** setting. On failure:
 ```
 
 `status-code` is present only when the printer returned a recognized IPP error status. It is omitted with **Continue (using error output)**; the status code is still part of the `error` text.
+
+## Operations: Get Job and Cancel Job
+
+Both take the Printer Name and a Job ID (`jobId`, the `job-id` that Print Job returned), and send no document.
+
+| Operation | IPP operation | Output |
+|-----------|---------------|--------|
+| Get Job | `Get-Job-Attributes` | `job-id`, `job-uri`, `job-state`, `job-state-reasons`, `job-printer-state-message`, `job-impressions-completed`, `job-media-sheets-completed` (those that the printer returns), `status-code` |
+| Cancel Job | `Cancel-Job` | `job-id`, `status-code` |
+
+- A job is printed once `job-state` is `completed`. Do not rely on `job-impressions-completed` alone: CUPS counts pages that it has processed, even if the printer never received them.
+- Canceling a job that is already completed, canceled or aborted fails with `client-error-not-possible`.
+- With the default CUPS policy, a job can be canceled by the user that sent it, so use the same credential for both.
 
 ## License
 
