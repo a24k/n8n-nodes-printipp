@@ -696,7 +696,7 @@ const nodeDescription: INodeTypeDescription = {
             {
               type: "regex",
               properties: {
-                regex: "^[\\w./-]+$",
+                regex: "^[\\w./-]*$",
                 errorMessage:
                   "Printer name may only contain letters, numbers, hyphens, underscores, dots, and slashes",
               },

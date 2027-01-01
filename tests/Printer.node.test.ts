@@ -678,6 +678,26 @@ describe("PrintIpp execute — job operations", () => {
   });
 });
 
+describe("Printer Name validation", () => {
+  // n8n refuses to run a node whose value does not match, and Direct IPP needs no name.
+  const field = new PrintIpp().description.properties.find(
+    (p) => p.name === "printerName",
+  );
+  const validation = field?.modes?.find((m) => m.name === "id")?.validation;
+  const regex = new RegExp(
+    (validation?.[0].properties as { regex: string }).regex,
+  );
+
+  it("accepts the empty default and a queue name", () => {
+    expect(regex.test("")).toBe(true);
+    expect(regex.test("PX-M6010F")).toBe(true);
+  });
+
+  it("rejects a name with a space", () => {
+    expect(regex.test("My Printer")).toBe(false);
+  });
+});
+
 describe("PrintIpp execute — error handling", () => {
   it("rethrows when continueOnFail is false", async () => {
     const factory = makeIppFactory(() => new Error("IPP connection refused"));
