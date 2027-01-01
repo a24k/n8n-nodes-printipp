@@ -8,8 +8,10 @@
   "timezone": "Asia/Tokyo",
   "minimumReleaseAge": "3 days",
   "lockFileMaintenance": {
+    "description": "Bun applies the 3 days here (bunfig.toml); Renovate has no release dates for this update, so its own check would stay pending",
     "enabled": true,
-    "schedule": ["before 9am on the first day of the month"]
+    "schedule": ["before 9am on the first day of the month"],
+    "minimumReleaseAge": null
   },
   "packageRules": [
     {
