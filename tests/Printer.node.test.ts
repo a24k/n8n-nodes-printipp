@@ -685,7 +685,8 @@ describe("Printer Name validation", () => {
   );
   const validation = field?.modes?.find((m) => m.name === "id")?.validation;
   const regex = new RegExp(
-    (validation?.[0].properties as { regex: string }).regex,
+    (validation?.[0].properties as { regex: string } | undefined)?.regex ??
+      "(?!)",
   );
 
   it("accepts the empty default and a queue name", () => {
