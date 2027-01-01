@@ -678,6 +678,160 @@ describe("PrintIpp execute — job operations", () => {
   });
 });
 
+describe("Printer Name validation", () => {
+  // n8n refuses to run a node whose value does not match, and Direct IPP needs no name.
+  const field = new PrintIpp().description.properties.find(
+    (p) => p.name === "printerName",
+  );
+  const validation = field?.modes?.find((m) => m.name === "id")?.validation;
+  const regex = new RegExp(
+    (validation?.[0].properties as { regex: string } | undefined)?.regex ??
+      "(?!)",
+  );
+
+  it("accepts the empty default and a queue name", () => {
+    expect(regex.test("")).toBe(true);
+    expect(regex.test("PX-M6010F")).toBe(true);
+  });
+
+  it("rejects a name with a space", () => {
+    expect(regex.test("My Printer")).toBe(false);
+  });
+});
+
+describe("PrintIpp execute — Get Printer", () => {
+  function run(
+    attributes: Record<string, unknown>,
+    statusCode = "successful-ok",
+  ) {
+    const calls: Array<{ url: string; op: string; message: object }> = [];
+    const node = new PrintIpp(
+      makeIppFactory((url, op, message) => {
+        calls.push({ url, op, message });
+        return { statusCode, "printer-attributes-tag": attributes };
+      }),
+    );
+    const ctx = createMockExecuteFunctions({
+      getNodeParameter: (name) =>
+        ({ operation: "getPrinter", printerName: "TestPrinter" })[name],
+      getBinaryDataBuffer: async () => {
+        throw new Error("Get Printer must not read binary data");
+      },
+    });
+    return { calls, result: node.execute.call(ctx) };
+  }
+
+  it("combines the marker lists into one entry per supply", async () => {
+    const { calls, result } = run({
+      "printer-name": "TestPrinter",
+      "printer-state": "idle",
+      "printer-state-reasons": [
+        "media-low-warning",
+        "marker-supply-low-report",
+      ],
+      "printer-is-accepting-jobs": true,
+      "queued-job-count": 0,
+      "media-ready": ["iso_a4_210x297mm", "iso_a3_297x420mm"],
+      "marker-names": ["Black ink", "Cyan ink"],
+      "marker-types": ["ink-cartridge", "ink-cartridge"],
+      "marker-colors": ["#000000", "#00FFFF"],
+      "marker-levels": [84, 0],
+      "marker-low-levels": [15, 15],
+      "marker-high-levels": [100, 100],
+      "sides-supported": "not requested",
+    });
+    expect((await result)[0]).toEqual([
+      {
+        json: {
+          "printer-name": "TestPrinter",
+          "printer-state": "idle",
+          "printer-state-reasons": [
+            "media-low-warning",
+            "marker-supply-low-report",
+          ],
+          "printer-is-accepting-jobs": true,
+          "queued-job-count": 0,
+          "media-ready": ["iso_a4_210x297mm", "iso_a3_297x420mm"],
+          markers: [
+            {
+              name: "Black ink",
+              type: "ink-cartridge",
+              color: "#000000",
+              level: 84,
+              "low-level": 15,
+              "high-level": 100,
+            },
+            {
+              name: "Cyan ink",
+              type: "ink-cartridge",
+              color: "#00FFFF",
+              level: 0,
+              "low-level": 15,
+              "high-level": 100,
+            },
+          ],
+          "input-trays": [],
+          "status-code": "successful-ok",
+        },
+        pairedItem: { item: 0 },
+      },
+    ]);
+    expect(calls).toHaveLength(1);
+    expect(calls[0].op).toBe("Get-Printer-Attributes");
+    expect(calls[0].url).toBe("http://cupsd:631/printers/TestPrinter");
+  });
+
+  it("returns lists even when the printer sends a single value", async () => {
+    const { result } = run({
+      "printer-state-reasons": "none",
+      "media-ready": "iso_a4_210x297mm",
+      "marker-names": "Black toner",
+      "marker-levels": -3,
+    });
+    expect((await result)[0][0].json).toEqual({
+      "printer-state-reasons": ["none"],
+      "media-ready": ["iso_a4_210x297mm"],
+      markers: [{ name: "Black toner", level: -3 }],
+      "input-trays": [],
+      "status-code": "successful-ok",
+    });
+  });
+
+  it("parses the input trays", async () => {
+    const { result } = run({
+      "printer-input-tray": [
+        "type=sheetFeedAutoNonRemovableTray;maxcapacity=-2;level=-2;status=19;name=Rear Auto Sheet Feeder;",
+      ],
+    });
+    expect((await result)[0][0].json["input-trays"]).toEqual([
+      {
+        type: "sheetFeedAutoNonRemovableTray",
+        maxcapacity: -2,
+        level: -2,
+        status: 19,
+        name: "Rear Auto Sheet Feeder",
+      },
+    ]);
+  });
+
+  it("returns empty lists when the printer reports no supplies", async () => {
+    const { result } = run({ "printer-state": "stopped" });
+    expect((await result)[0][0].json).toEqual({
+      "printer-state": "stopped",
+      markers: [],
+      "input-trays": [],
+      "status-code": "successful-ok",
+    });
+  });
+
+  it("throws on an IPP error status", async () => {
+    const { result } = run({}, "client-error-not-found");
+    await expect(result).rejects.toThrow(
+      "Get printer failed: client-error-not-found",
+    );
+  });
+});
+
 describe("PrintIpp execute — error handling", () => {
   it("rethrows when continueOnFail is false", async () => {
     const factory = makeIppFactory(() => new Error("IPP connection refused"));

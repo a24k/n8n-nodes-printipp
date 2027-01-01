@@ -202,6 +202,37 @@ Both take the Printer Name and a Job ID (`jobId`, the `job-id` that Print Job re
 
 ---
 
+## Operation: Get Printer
+
+Reads the state of the printer, its ink or toner levels and its paper with `Get-Printer-Attributes`. Takes the Printer Name (CUPS mode only) and prints nothing.
+
+```json
+{
+  "printer-name": "MyPrinter",
+  "printer-state": "idle",
+  "printer-state-reasons": ["media-empty-report"],
+  "printer-state-message": "",
+  "printer-is-accepting-jobs": true,
+  "queued-job-count": 0,
+  "media-ready": ["iso_a4_210x297mm"],
+  "marker-change-time": 1798756819,
+  "printer-up-time": 1798772073,
+  "markers": [
+    { "name": "Black ink", "type": "ink-cartridge", "color": "#000000", "level": 84, "low-level": 15, "high-level": 100 }
+  ],
+  "input-trays": [],
+  "status-code": "successful-ok"
+}
+```
+
+- Attributes that the printer does not send are left out. `markers` and `input-trays` are always lists, and are empty if the printer reports none.
+- `markers` has one entry per ink or toner, built from the `marker-*` attributes. `level` is a percentage; a negative value means that the printer does not know it (`-3`: some is left). To find what is running low: `{{ $json.markers.filter(m => m.level >= 0 && m.level <= m['low-level']) }}`.
+- `input-trays` is parsed from `printer-input-tray`, which printers send in Direct IPP mode and CUPS does not pass on. A `status` of `0` means that the tray is available.
+- Check `printer-state-reasons`, not only `printer-state`, which can be `idle` even without paper. The end of a reason tells how serious it is: `-report` is for information, while `-warning` and `-error` need attention. Some printers always send `media-empty-report` because a tray that is not in use is empty.
+- **CUPS does not ask the printer.** It returns what it learned during the last print job, even if the printer is off. `printer-up-time` minus `marker-change-time` is the age of the ink levels in seconds; `marker-change-time` is `0` if CUPS has never received any. For current values, use a credential with Connection Type `Direct IPP Printer`; the node then fails if the printer cannot be reached.
+
+---
+
 ## IPP Message Structure
 
 ```

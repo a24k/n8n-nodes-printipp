@@ -172,6 +172,83 @@ const JOB_ATTRIBUTES = [
   "job-media-sheets-completed",
 ];
 
+const PRINTER_ATTRIBUTES = [
+  "printer-name",
+  "printer-state",
+  "printer-state-reasons",
+  "printer-state-message",
+  "printer-is-accepting-jobs",
+  "queued-job-count",
+  "media-ready",
+  "marker-change-time",
+  "printer-up-time",
+];
+
+// Parallel lists: the n-th value of each describes the n-th supply.
+const MARKER_ATTRIBUTES = {
+  name: "marker-names",
+  type: "marker-types",
+  color: "marker-colors",
+  level: "marker-levels",
+  "low-level": "marker-low-levels",
+  "high-level": "marker-high-levels",
+};
+
+// The ipp package returns a list with a single value as the bare value.
+function toList(val: unknown): unknown[] {
+  if (val === undefined) return [];
+  return Array.isArray(val) ? val : [val];
+}
+
+function firstGroup(
+  group: IppResponse["printer-attributes-tag"],
+): Record<string, unknown> {
+  return (Array.isArray(group) ? group[0] : group) ?? {};
+}
+
+// printer-input-tray (PWG 5100.13) describes a tray as "key=value;key=value;".
+function parseTray(tray: unknown): IDataObject {
+  return Object.fromEntries(
+    String(tray)
+      .split(";")
+      .filter((pair) => pair.includes("="))
+      .map((pair) => {
+        const at = pair.indexOf("=");
+        const value = pair.slice(at + 1);
+        return [
+          pair.slice(0, at),
+          /^-?\d+$/.test(value) ? Number(value) : value,
+        ];
+      }),
+  );
+}
+
+export function buildPrinterStatus(
+  attrs: Record<string, unknown>,
+): IDataObject {
+  const status: Record<string, unknown> = {};
+  for (const name of PRINTER_ATTRIBUTES) {
+    if (attrs[name] !== undefined) status[name] = attrs[name];
+  }
+  for (const name of ["printer-state-reasons", "media-ready"]) {
+    if (name in status) status[name] = toList(status[name]);
+  }
+
+  const columns = Object.entries(MARKER_ATTRIBUTES).map(
+    ([key, name]) => [key, toList(attrs[name])] as const,
+  );
+  const count = Math.max(...columns.map(([, values]) => values.length));
+  status.markers = Array.from({ length: count }, (_, n) =>
+    Object.fromEntries(
+      columns
+        .filter(([, values]) => values[n] !== undefined)
+        .map(([key, values]) => [key, values[n]]),
+    ),
+  );
+  status["input-trays"] = toList(attrs["printer-input-tray"]).map(parseTray);
+  return status as IDataObject;
+}
+
 export interface CupsPrinterEntry {
   name: string;
   info?: string;
@@ -624,7 +701,7 @@ const nodeDescription: INodeTypeDescription = {
   group: ["output"],
   version: 1,
   subtitle:
-    '={{ { print: "Print Job", getJob: "Get Job", cancelJob: "Cancel Job" }[$parameter["operation"]] }}',
+    '={{ { print: "Print Job", getJob: "Get Job", getPrinter: "Get Printer", cancelJob: "Cancel Job" }[$parameter["operation"]] }}',
   description:
     "Send print jobs to IPP-capable printers (CUPS or direct IPP) without system-level lp/lpr dependencies",
   defaults: {
@@ -659,6 +736,13 @@ const nodeDescription: INodeTypeDescription = {
           value: "getJob",
           action: "Get a print job",
           description: "Get the state of a job",
+        },
+        {
+          name: "Get Printer",
+          value: "getPrinter",
+          action: "Get the printer status",
+          description:
+            "Get the state of the printer, its ink or toner levels and its paper",
         },
         {
           name: "Print Job",
@@ -696,7 +780,7 @@ const nodeDescription: INodeTypeDescription = {
             {
               type: "regex",
               properties: {
-                regex: "^[\\w./-]+$",
+                regex: "^[\\w./-]*$",
                 errorMessage:
                   "Printer name may only contain letters, numbers, hyphens, underscores, dots, and slashes",
               },
@@ -1154,6 +1238,35 @@ export class PrintIpp implements INodeType {
                       (name) => [name, attrs[name] as IDataObject[string]],
                     ),
                   )),
+                "status-code": response.statusCode,
+              },
+              pairedItem: { item: i },
+            });
+            continue;
+          }
+
+          if (operation === "getPrinter") {
+            const response = await executeIppJob(
+              printerUrl,
+              connectionOptions,
+              "Get-Printer-Attributes",
+              {
+                "operation-attributes-tag": {
+                  "requesting-user-name": username,
+                  "requested-attributes": [
+                    ...PRINTER_ATTRIBUTES,
+                    ...Object.values(MARKER_ATTRIBUTES),
+                    "printer-input-tray",
+                  ],
+                },
+              },
+            );
+            assertSuccessfulStatus(response, "Get printer");
+            returnData.push({
+              json: {
+                ...buildPrinterStatus(
+                  firstGroup(response["printer-attributes-tag"]),
+                ),
                 "status-code": response.statusCode,
               },
               pairedItem: { item: i },
