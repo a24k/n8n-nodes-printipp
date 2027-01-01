@@ -174,7 +174,9 @@ All call sites use `resolvePrinterPath` to derive `path`, then pass it to `build
 
 ### Job Operations
 
-`operation` defaults to `print`, and `execute` reads it with that fallback, because nodes saved before 0.6.0 do not have it. `getJob` sends `Get-Job-Attributes` and `cancelJob` sends `Cancel-Job`.
+`operation` defaults to `print`, and `execute` reads it with that fallback, because nodes saved before 0.6.0 do not have it. `getJob` sends `Get-Job-Attributes` and `cancelJob` sends `Cancel-Job`. `getPrinter` sends `Get-Printer-Attributes`.
+
+The `ipp` package returns a list with a single value as the bare value, so pass list attributes through `toList()`.
 
 Check that a job ID is a positive integer before sending it: the `ipp` package encodes an empty or non-numeric value as 0, and CUPS takes `Cancel-Job` with ID 0 as the current job of the queue.
 
